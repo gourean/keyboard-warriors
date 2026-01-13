@@ -1,0 +1,877 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Keyboard Warriors</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=VT323&display=swap');
+
+        body {
+            font-family: 'VT323', monospace;
+            background-color: #050505;
+            color: #00ff00;
+            overflow: hidden;
+            touch-action: none;
+            /* Prevent pull-to-refresh on mobile */
+        }
+
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* Scanline effect */
+        .scanline {
+            width: 100%;
+            height: 100px;
+            z-index: 10;
+            background: linear-gradient(0deg, rgba(0, 0, 0, 0) 0%, rgba(0, 255, 0, 0.1) 50%, rgba(0, 0, 0, 0) 100%);
+            opacity: 0.1;
+            position: absolute;
+            bottom: 100%;
+            pointer-events: none;
+            animation: scanline 10s linear infinite;
+        }
+
+        @keyframes scanline {
+            0% {
+                bottom: 100%;
+            }
+
+            100% {
+                bottom: -100px;
+            }
+        }
+
+        /* UI Overlay */
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+
+        .hud-panel {
+            pointer-events: auto;
+            padding: 10px;
+            background: rgba(0, 20, 0, 0.8);
+            border: 1px solid #004400;
+            backdrop-filter: blur(2px);
+        }
+
+        /* Modal */
+        .modal {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: #000;
+            border: 2px solid #00ff00;
+            padding: 20px;
+            text-align: center;
+            z-index: 50;
+            pointer-events: auto;
+            box-shadow: 0 0 20px rgba(0, 255, 0, 0.2);
+            min-width: 300px;
+        }
+
+        .btn {
+            background: #003300;
+            color: #00ff00;
+            border: 1px solid #00ff00;
+            padding: 10px 20px;
+            font-family: inherit;
+            font-size: 1.2rem;
+            cursor: pointer;
+            margin-top: 10px;
+            text-transform: uppercase;
+        }
+
+        .btn:hover {
+            background: #00ff00;
+            color: #000;
+        }
+
+        .toggle-container {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin: 10px 0;
+            border: 1px solid #004400;
+            padding: 5px;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        #buffer-display {
+            font-size: 1.5rem;
+            color: #ffff00;
+            text-shadow: 0 0 5px red;
+            min-height: 30px;
+            text-align: center;
+            margin-bottom: 5px;
+            letter-spacing: 2px;
+        }
+
+        #bonus-word-display {
+            position: absolute;
+            top: 20%;
+            width: 100%;
+            text-align: center;
+            font-size: 3rem;
+            opacity: 0.3;
+            color: #ff0055;
+            text-transform: uppercase;
+            pointer-events: none;
+            transition: all 0.2s;
+        }
+
+        .bonus-active {
+            opacity: 0.8 !important;
+            text-shadow: 0 0 10px #ff0055;
+            transform: scale(1.1);
+        }
+
+        /* Hidden Input for Mobile Keyboard */
+        #hiddenInput {
+            position: absolute;
+            opacity: 0;
+            top: -1000px;
+            left: -1000px;
+            pointer-events: none;
+            /* We programmatically focus it */
+        }
+    </style>
+</head>
+
+<body>
+
+    <!-- Hidden input to capture native keyboard events -->
+    <input type="text" id="hiddenInput" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+
+    <div id="game-container">
+        <canvas id="gameCanvas"></canvas>
+        <div class="scanline"></div>
+
+        <div id="bonus-word-display"></div>
+
+        <div id="ui-layer">
+            <!-- Top HUD -->
+            <div class="flex justify-between items-start p-2 pointer-events-none">
+                <div class="hud-panel pointer-events-auto">
+                    <div class="text-xl font-bold">SCORE: <span id="scoreVal">0</span></div>
+
+                    <div class="text-sm text-red-400 mt-1">HITS: <span id="hitsVal">0</span></div>
+                    <div id="hitsDetail" class="text-xs text-red-300"></div>
+                </div>
+                <button id="settingsBtn" class="hud-panel pointer-events-auto text-xl hover:bg-green-900">⚙️</button>
+            </div>
+
+            <!-- Buffer Display (For Enter Mode) -->
+            <div id="buffer-container" class="w-full pointer-events-none mb-2" style="background: rgba(0,0,0,0.5);">
+                <div id="buffer-display"></div>
+            </div>
+        </div>
+
+        <!-- Start Screen Modal -->
+        <div id="startModal" class="modal">
+            <h1 class="text-4xl mb-2 text-green-500 glitch">KEYBOARD WARRIORS</h1>
+            <p class="mb-4 text-gray-400">Defend the chat room from the trolls.</p>
+            <p class="mb-4 text-sm">Instructions:<br>Tap anywhere to open keyboard.<br>Type to shoot.<br>Complete Bonus
+                Words for nukes.</p>
+            <button class="btn w-full" onclick="startGame()">INITIALIZE LINK</button>
+        </div>
+
+        <!-- Game Over Modal -->
+        <div id="gameOverModal" class="modal hidden">
+            <h1 class="text-4xl mb-2 text-red-500">CONNECTION LOST</h1>
+            <p class="text-xl">FINAL SCORE: <span id="finalScore">0</span></p>
+            <p class="mb-4 text-sm text-gray-400 italic" id="deathMessage">Banned by admin.</p>
+            <button class="btn w-full" onclick="resetGame()">RECONNECT</button>
+        </div>
+
+        <!-- Settings Modal -->
+        <div id="settingsModal" class="modal hidden">
+            <h2 class="text-2xl mb-4 border-b border-green-800 pb-2">SETTINGS</h2>
+
+            <div class="toggle-container">
+                <span>ENTER KEY MODE</span>
+                <button id="toggleModeBtn" class="btn text-sm py-1" onclick="toggleMode()">OFF</button>
+            </div>
+            <p class="text-xs text-gray-500 text-left mb-4">
+                OFF: Shoot immediately on key press.<br>
+                ON: Type multiple keys, then press ENTER to fire all at once (Burst Fire).
+            </p>
+
+            <div class="toggle-container">
+                <span>AUDIO</span>
+                <button id="toggleAudioBtn" class="btn text-sm py-1" onclick="toggleAudio()">ON</button>
+            </div>
+
+            <button class="btn w-full mt-4" onclick="closeSettings()">RESUME</button>
+            <button class="btn w-full mt-2 text-red-500 border-red-500 hover:bg-red-900" onclick="quitToMenu()">QUIT TO
+                MENU</button>
+        </div>
+    </div>
+
+    <script>
+        /** * KEYBOARD WARRIORS
+         * A Mobile-First Typing Shooter
+         */
+
+        // --- Configuration & State ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('scoreVal');
+
+        const hitsEl = document.getElementById('hitsVal');
+        const hitsDetailEl = document.getElementById('hitsDetail');
+        const bufferEl = document.getElementById('buffer-display');
+        const bonusWordEl = document.getElementById('bonus-word-display');
+        const hiddenInput = document.getElementById('hiddenInput');
+
+        // Game State
+        let gameState = 'MENU'; // MENU, PLAYING, GAMEOVER, PAUSED
+        let score = 0;
+        let hits = { total: 0, details: {} };
+
+        let frameCount = 0;
+        let lastTime = 0;
+
+        // Settings
+        let settings = {
+            enterMode: false, // If true, buffer keys and fire on Enter
+            audioEnabled: true
+        };
+
+        // Entities
+        let projectiles = [];
+        let particles = [];
+        let enemies = [];
+        let floatingTexts = [];
+
+        // Input Buffer for Enter Mode
+        let inputBuffer = [];
+
+        // Bonus Word System
+        const THEME_WORDS = ["TROLL", "FLAME", "DOX", "FAKE", "SPAM", "HACK", "BAN", "RAGE", "BAIT", "HATE", "HARASS", "TOXIC", "SHAME", "ABUSE", "BULLY", "ATTACK", "BURN"];
+        let currentBonusWord = "";
+        let bonusIndex = 0; // How many chars of the bonus word matched
+
+        // Audio Context
+        let audioCtx = null;
+
+        // QWERTY Layout for Mapping X Positions
+        const KEY_ROWS = [
+            "qwertyuiop",
+            "asdfghjkl",
+            "zxcvbnm"
+        ];
+
+        // Map char to relative X position (0.0 to 1.0)
+        const keyMap = {};
+
+        function initKeyMap() {
+            // Row 1
+            KEY_ROWS[0].split('').forEach((char, i) => {
+                keyMap[char] = { x: (i + 0.5) / 10, row: 0 };
+            });
+            // Row 2 (Indented slightly)
+            KEY_ROWS[1].split('').forEach((char, i) => {
+                keyMap[char] = { x: (i + 1.0) / 10, row: 1 }; // Slightly offset
+            });
+            // Row 3 (Indented more)
+            KEY_ROWS[2].split('').forEach((char, i) => {
+                keyMap[char] = { x: (i + 1.5) / 10, row: 2 };
+            });
+        }
+        initKeyMap();
+
+        // --- Initialization ---
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // --- Audio System ---
+
+        function initAudio() {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+        }
+
+        function playSound(type, val) {
+            if (!settings.audioEnabled || !audioCtx) return;
+
+            const osc = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+
+            osc.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+
+            const now = audioCtx.currentTime;
+
+            if (type === 'shoot') {
+                // Frequency based on char code to make them distinct
+                const baseFreq = 200 + (val.charCodeAt(0) % 20) * 50;
+                osc.type = 'square';
+                osc.frequency.setValueAtTime(baseFreq, now);
+                osc.frequency.exponentialRampToValueAtTime(baseFreq * 2, now + 0.1);
+
+                gainNode.gain.setValueAtTime(0.1, now);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.1);
+
+                osc.start(now);
+                osc.stop(now + 0.1);
+            } else if (type === 'hit') {
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(100, now);
+                osc.frequency.linearRampToValueAtTime(50, now + 0.1);
+
+                gainNode.gain.setValueAtTime(0.2, now);
+                gainNode.gain.linearRampToValueAtTime(0.01, now + 0.1);
+
+                osc.start(now);
+                osc.stop(now + 0.1);
+            } else if (type === 'bonus') {
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(400, now);
+                osc.frequency.linearRampToValueAtTime(800, now + 0.2);
+                osc.frequency.linearRampToValueAtTime(400, now + 0.4);
+
+                gainNode.gain.setValueAtTime(0.2, now);
+                gainNode.gain.linearRampToValueAtTime(0.01, now + 0.4);
+
+                osc.start(now);
+                osc.stop(now + 0.4);
+            } else if (type === 'error') {
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(150, now);
+                osc.frequency.linearRampToValueAtTime(100, now + 0.2);
+
+                gainNode.gain.setValueAtTime(0.1, now);
+                gainNode.gain.linearRampToValueAtTime(0.01, now + 0.2);
+
+                osc.start(now);
+                osc.stop(now + 0.2);
+            }
+        }
+
+        // --- Game Logic ---
+
+        function startGame() {
+            initAudio();
+            document.getElementById('startModal').classList.add('hidden');
+            document.getElementById('gameOverModal').classList.add('hidden');
+
+            score = 0;
+            hits = { total: 0, details: {} };
+
+            scoreEl.innerText = score;
+            hitsEl.innerText = 0;
+            hitsDetailEl.innerText = "";
+
+
+            projectiles = [];
+            enemies = [];
+            particles = [];
+            inputBuffer = [];
+            updateBufferDisplay();
+
+            pickBonusWord();
+
+            gameState = 'PLAYING';
+            lastTime = performance.now();
+            requestAnimationFrame(gameLoop);
+
+            // Focus invisible input for mobile
+            setTimeout(() => {
+                hiddenInput.focus();
+            }, 100);
+        }
+
+        function resetGame() {
+            startGame();
+        }
+
+        function closeSettings() {
+            document.getElementById('settingsModal').classList.add('hidden');
+            gameState = 'PLAYING';
+            lastTime = performance.now();
+            requestAnimationFrame(gameLoop);
+
+            hiddenInput.focus();
+        }
+
+        function quitToMenu() {
+            document.getElementById('settingsModal').classList.add('hidden');
+            document.getElementById('startModal').classList.remove('hidden');
+            gameState = 'MENU';
+
+            // Clean up entities
+            enemies = [];
+            projectiles = [];
+            particles = [];
+            floatingTexts = [];
+            inputBuffer = [];
+
+            // Wipe screen
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+
+        function toggleMode() {
+            settings.enterMode = !settings.enterMode;
+            const btn = document.getElementById('toggleModeBtn');
+            btn.innerText = settings.enterMode ? "ON" : "OFF";
+            btn.style.color = settings.enterMode ? "#ffff00" : "#00ff00";
+
+            // Clear buffer if switching off
+            if (!settings.enterMode) {
+                inputBuffer = [];
+                updateBufferDisplay();
+            }
+        }
+
+        function toggleAudio() {
+            settings.audioEnabled = !settings.audioEnabled;
+            document.getElementById('toggleAudioBtn').innerText = settings.audioEnabled ? "ON" : "OFF";
+            if (settings.audioEnabled) initAudio();
+        }
+
+        function pickBonusWord() {
+            currentBonusWord = THEME_WORDS[Math.floor(Math.random() * THEME_WORDS.length)];
+            bonusIndex = 0;
+            updateBonusWordDisplay();
+        }
+
+        function updateBonusWordDisplay() {
+            let html = '';
+            for (let i = 0; i < currentBonusWord.length; i++) {
+                if (i < bonusIndex) {
+                    html += `<span style="color:#00ff00; text-shadow:0 0 10px #00ff00;">${currentBonusWord[i]}</span>`;
+                } else {
+                    html += currentBonusWord[i];
+                }
+            }
+            bonusWordEl.innerHTML = html;
+
+            if (bonusIndex > 0) {
+                bonusWordEl.classList.add('bonus-active');
+            } else {
+                bonusWordEl.classList.remove('bonus-active');
+            }
+        }
+
+        function handleInput(key) {
+            if (gameState !== 'PLAYING') return;
+
+            key = key.toLowerCase();
+
+            // Bonus Word Logic
+            if (currentBonusWord) {
+                const targetChar = currentBonusWord[bonusIndex].toLowerCase();
+                if (key === targetChar) {
+                    bonusIndex++;
+                    updateBonusWordDisplay();
+                    createFloatingText(canvas.width / 2, canvas.height / 4, "MATCH!", "#00ff00");
+
+                    if (bonusIndex >= currentBonusWord.length) {
+                        // Bonus Complete!
+                        playSound('bonus');
+                        triggerNuke();
+
+                        // Cooldown
+                        currentBonusWord = "";
+                        updateBonusWordDisplay();
+                        createFloatingText(canvas.width / 2, canvas.height / 4 + 50, "COOLDOWN...", "#ffff00");
+
+                        setTimeout(() => {
+                            pickBonusWord();
+                            createFloatingText(canvas.width / 2, canvas.height / 4, "BONUS READY!", "#00ff00");
+                        }, 10000);
+
+                        score += 500;
+                        scoreEl.innerText = score;
+                    }
+                } else {
+                    // Reset bonus if strict? No, let's keep it casual for slamming.
+                }
+            }
+
+            if (settings.enterMode) {
+                if (inputBuffer.length < 20) {
+                    inputBuffer.push(key);
+                    playSound('shoot', key); // sound for typing
+                    updateBufferDisplay();
+                }
+            } else {
+                // Direct Fire
+                spawnProjectile(key);
+            }
+        }
+
+        function triggerEnter() {
+            if (!settings.enterMode) return;
+
+            if (inputBuffer.length > 0) {
+                // Burst Fire
+                inputBuffer.forEach((key, index) => {
+                    // Stagger slightly for visual effect
+                    setTimeout(() => {
+                        spawnProjectile(key);
+                    }, index * 20);
+                });
+                inputBuffer = [];
+                updateBufferDisplay();
+            }
+        }
+
+        function updateBufferDisplay() {
+            if (!settings.enterMode) {
+                bufferEl.innerText = "";
+                return;
+            }
+            bufferEl.innerText = inputBuffer.join(" ").toUpperCase() + (frameCount % 60 < 30 ? "_" : "");
+        }
+
+        function spawnProjectile(char) {
+            if (!keyMap[char]) return; // Symbol or non-mapped key
+
+            playSound('shoot', char);
+
+            const mapping = keyMap[char];
+            // Map 0-1 to canvas width with padding
+            const x = mapping.x * canvas.width;
+
+            projectiles.push({
+                x: x,
+                y: canvas.height - 50, // Start near bottom since no keyboard
+                char: char.toUpperCase(),
+                speed: 10 + Math.random() * 2,
+                color: `hsl(${Math.random() * 60 + 100}, 100%, 50%)` // Greenish hues
+            });
+        }
+
+        function triggerNuke() {
+            // Kill all enemies
+            enemies.forEach(e => {
+                createExplosion(e.x, e.y, 10, '#ff00ff');
+                score += 50;
+            });
+            enemies = [];
+
+            createFloatingText(canvas.width / 2, canvas.height / 2, "SYSTEM PURGE", "#ff00ff");
+
+            // Flash screen
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+
+        function spawnEnemy() {
+            const size = 30;
+            const x = Math.random() * (canvas.width - size * 2) + size;
+            const type = Math.random() > 0.8 ? 'heavy' : 'normal';
+
+            // Internet troll emojis
+            const sprites = ['🤬', '🤡', '😈', '💀', '💩', '🤖'];
+            const sprite = sprites[Math.floor(Math.random() * sprites.length)];
+
+            enemies.push({
+                x: x,
+                y: -50,
+                size: size,
+                speed: type === 'heavy' ? 1 : 2 + (score / 5000), // Speed increases with score
+                hp: 1, // All enemies now have 1 HP as requested
+                sprite: sprite,
+                type: type,
+                wobbleOffset: Math.random() * 100
+            });
+        }
+
+        function createExplosion(x, y, count, color) {
+            for (let i = 0; i < count; i++) {
+                particles.push({
+                    x: x,
+                    y: y,
+                    vx: (Math.random() - 0.5) * 10,
+                    vy: (Math.random() - 0.5) * 10,
+                    life: 1.0,
+                    color: color || '#fff'
+                });
+            }
+        }
+
+        function createFloatingText(x, y, text, color) {
+            floatingTexts.push({
+                x: x,
+                y: y,
+                text: text,
+                life: 1.0,
+                color: color
+            });
+        }
+
+        // --- Main Loop ---
+
+        function gameLoop(time) {
+            if (gameState !== 'PLAYING') return;
+
+            const dt = (time - lastTime) / 1000;
+            lastTime = time;
+            frameCount++;
+
+            ctx.fillStyle = 'rgba(5, 5, 5, 0.3)'; // Trail effect
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Grid Background
+            ctx.strokeStyle = '#003300';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            for (let x = 0; x < canvas.width; x += 50) {
+                ctx.moveTo(x, 0);
+                ctx.lineTo(x, canvas.height);
+            }
+            for (let y = (frameCount % 50); y < canvas.height; y += 50) {
+                ctx.moveTo(0, y);
+                ctx.lineTo(canvas.width, y);
+            }
+            ctx.stroke();
+
+            // Spawn Enemies
+            if (frameCount % 60 === 0) { // Every second approx
+                // Difficulty scaling
+                if (Math.random() < 0.5 + (score / 10000)) spawnEnemy();
+            }
+
+            // Update Projectiles
+            for (let i = projectiles.length - 1; i >= 0; i--) {
+                let p = projectiles[i];
+                p.y -= p.speed;
+
+                ctx.font = '24px VT323';
+                ctx.fillStyle = p.color;
+                ctx.fillText(p.char, p.x, p.y);
+
+                // Glow
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = p.color;
+                ctx.fillRect(p.x, p.y + 5, 2, 10); // tail
+                ctx.shadowBlur = 0;
+
+                if (p.y < 0) projectiles.splice(i, 1);
+            }
+
+            // Update Enemies
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                let e = enemies[i];
+                e.y += e.speed;
+                e.x += Math.sin((frameCount + e.wobbleOffset) * 0.05) * 1;
+
+                // Draw Enemy
+                ctx.font = `${e.size}px Arial`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(e.sprite, e.x, e.y);
+
+                // Collision Checks
+                // 1. With Player (Bottom of screen)
+                if (e.y > canvas.height) { // Hit bottom
+                    // Casual Mode: No Game Over, just count hits
+                    hits.total++;
+                    hits.details[e.sprite] = (hits.details[e.sprite] || 0) + 1;
+
+                    // Update UI
+                    hitsEl.innerText = hits.total;
+                    let detailText = "";
+                    for (const [sprite, count] of Object.entries(hits.details)) {
+                        detailText += `${sprite}:${count}  `;
+                    }
+                    hitsDetailEl.innerText = detailText;
+
+                    playSound('error');
+
+                    // Visual Flash
+                    document.getElementById('game-container').style.boxShadow = "inset 0 0 50px red";
+                    setTimeout(() => {
+                        document.getElementById('game-container').style.boxShadow = "none";
+                    }, 100);
+
+                    // Remove enemy
+                    enemies.splice(i, 1);
+                    continue;
+                }
+
+                // 2. With Projectiles
+                for (let j = projectiles.length - 1; j >= 0; j--) {
+                    let p = projectiles[j];
+                    let dist = Math.hypot(p.x - e.x, p.y - e.y);
+
+                    if (dist < e.size) {
+                        // Hit
+                        projectiles.splice(j, 1);
+                        e.hp--;
+                        playSound('hit');
+                        createExplosion(e.x, e.y, 3, '#ffff00');
+
+                        if (e.hp <= 0) {
+                            enemies.splice(i, 1);
+                            score += 10;
+                            scoreEl.innerText = score;
+                            createExplosion(e.x, e.y, 10, '#ff0000');
+                            break; // Enemy dead
+                        }
+                    }
+                }
+            }
+
+            // Update Particles
+            for (let i = particles.length - 1; i >= 0; i--) {
+                let p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.life -= 0.05;
+
+                ctx.globalAlpha = p.life;
+                ctx.fillStyle = p.color;
+                ctx.fillRect(p.x, p.y, 4, 4);
+                ctx.globalAlpha = 1.0;
+
+                if (p.life <= 0) particles.splice(i, 1);
+            }
+
+            // Update Floating Text
+            for (let i = floatingTexts.length - 1; i >= 0; i--) {
+                let ft = floatingTexts[i];
+                ft.y -= 1;
+                ft.life -= 0.02;
+
+                ctx.globalAlpha = ft.life;
+                ctx.fillStyle = ft.color;
+                ctx.font = '30px VT323';
+                ctx.fillText(ft.text, ft.x, ft.y);
+                ctx.globalAlpha = 1.0;
+
+                if (ft.life <= 0) floatingTexts.splice(i, 1);
+            }
+
+            // Draw Buffer Cursor if needed
+            if (settings.enterMode) {
+                updateBufferDisplay();
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        // --- Event Listeners ---
+
+        // Focus Management for Mobile
+        document.addEventListener('click', (e) => {
+            // Avoid stealing focus if user is clicking a button
+            if (e.target.tagName !== 'BUTTON') {
+                hiddenInput.focus();
+            }
+        });
+
+        // Native Keyboard Input
+        hiddenInput.addEventListener('input', (e) => {
+            // Read the last char entered
+            if (hiddenInput.value.length > 0) {
+                const char = hiddenInput.value.slice(-1);
+
+                // Handle Backspace (some Androids behave weirdly, but usually inputType covers it)
+                if (e.inputType === 'deleteContentBackward') {
+                    if (settings.enterMode) {
+                        inputBuffer.pop();
+                        updateBufferDisplay();
+                    }
+                } else {
+                    handleInput(char);
+                }
+
+                // Clear immediately to stay ready
+                hiddenInput.value = '';
+            }
+        });
+
+        // Physical Keyboard Fallback (for PC testing)
+        document.addEventListener('keydown', (e) => {
+            if (gameState === 'MENU' && e.key === 'Enter') startGame();
+
+            // Settings Toggle
+            if (e.key === 'Escape') {
+                if (gameState === 'PLAYING') {
+                    gameState = 'PAUSED';
+                    document.getElementById('settingsModal').classList.remove('hidden');
+                } else if (gameState === 'PAUSED') {
+                    closeSettings();
+                }
+            }
+
+            if (gameState !== 'PLAYING') return;
+
+            hiddenInput.focus(); // Ensure focus stays on hidden input
+
+            if (e.key === 'Enter') {
+                triggerEnter();
+                return;
+            }
+
+            if (e.key === 'Backspace') {
+                if (settings.enterMode) {
+                    inputBuffer.pop();
+                    updateBufferDisplay();
+                }
+                return;
+            }
+
+
+            // Alphabet keys - DEPRECATED in favor of 'input' event to support mobile native keyboard
+            // We rely on hiddenInput being composed.
+            // However, if for some reason hiddenInput is NOT focused (e.g. user clicked address bar then game), 
+            // we might want this as fallback?
+            // But we have logic to force focus. 
+            // To avoid double firing (once from keydown, once from input), we will disable this.
+            // input event is the source of truth for "typing".
+            /*
+            if (keyMap[e.key.toLowerCase()]) {
+                handleInput(e.key);
+            }
+            */
+        });
+
+        // Settings Button
+        document.getElementById('settingsBtn').onclick = () => {
+            if (gameState === 'PLAYING') {
+                gameState = 'PAUSED';
+                document.getElementById('settingsModal').classList.remove('hidden');
+            }
+        };
+
+    </script>
+</body>
+
+</html>
